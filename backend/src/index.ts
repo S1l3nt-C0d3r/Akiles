@@ -8,21 +8,74 @@ import cors from "cors";
 import Database from "better-sqlite3";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { randomUUID } from "node:crypto";
+import { randomUUID, randomBytes, createHash } from "node:crypto";
 import path from "node:path";
 import fs from "node:fs";
 const app = express();
 const PORT = Number(process.env.PORT || 4100);
-const SECRET = process.env.JWT_SECRET || "change-this-secret-before-deployment";
+const isProduction = process.env.NODE_ENV === "production";
+const SECRET = process.env.JWT_SECRET || (isProduction ? "" : "local-development-only-secret-change-before-deploy");
 const DB_DIR = path.resolve(process.env.DATA_DIR || "./data");
+if (isProduction) {
+  if (SECRET.length < 32) throw new Error("JWT_SECRET must be set to a random value of at least 32 characters in production.");
+  if (!process.env.DATA_DIR) throw new Error("DATA_DIR must point to the mounted persistent disk in production.");
+  if (!process.env.CORS_ORIGIN?.trim()) throw new Error("CORS_ORIGIN must contain the production frontend origin(s).");
+}
 fs.mkdirSync(DB_DIR, { recursive: true });
-const db = new Database(path.join(DB_DIR, "akiles.sqlite"));
+const dbPath = path.join(DB_DIR, "akiles.sqlite");
+const db = new Database(dbPath);
 db.pragma("journal_mode = WAL");
 db.pragma("foreign_keys = ON");
-app.use(cors({ origin: process.env.CORS_ORIGIN?.split(",") || true }));
-app.use(express.json({ limit: "2mb" }));
+app.set("trust proxy", isProduction ? 1 : false);
+
+const allowedOrigins = (process.env.CORS_ORIGIN || "http://localhost:5173,http://127.0.0.1:5173").split(",").map((value) => value.trim()).filter(Boolean);
+app.use(cors({
+  origin(origin, callback) {
+    // Native clients and server-to-server requests may not send an Origin.
+    if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+    return callback(new Error("Origin is not allowed by CORS."));
+  },
+  credentials: false,
+}));
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  if (isProduction) res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  next();
+});
+app.use(express.json({ limit: "256kb" }));
+
+// Small in-process fixed-window limiter. This is appropriate for the current
+// single-instance deployment; move to a shared store if Akiles is horizontally scaled.
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+function rateLimit(max: number, windowMs: number) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const key = `${req.ip || req.socket.remoteAddress || "unknown"}:${req.path}`;
+    const now = Date.now();
+    let bucket = rateBuckets.get(key);
+    if (!bucket || bucket.resetAt <= now) {
+      bucket = { count: 0, resetAt: now + windowMs };
+      rateBuckets.set(key, bucket);
+    }
+    bucket.count += 1;
+    res.setHeader("RateLimit-Limit", String(max));
+    res.setHeader("RateLimit-Remaining", String(Math.max(0, max - bucket.count)));
+    if (bucket.count > max) {
+      res.setHeader("Retry-After", String(Math.ceil((bucket.resetAt - now) / 1000)));
+      return res.status(429).json({ error: "Too many requests. Please try again later." });
+    }
+    if (rateBuckets.size > 5000) {
+      for (const [entry, value] of rateBuckets) if (value.resetAt <= now) rateBuckets.delete(entry);
+    }
+    next();
+  };
+}
+const authRateLimit = rateLimit(10, 15 * 60 * 1000);
+const writeRateLimit = rateLimit(60, 60 * 1000);
 db.exec(
-	`CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT NOT NULL,email TEXT NOT NULL UNIQUE,password_hash TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);CREATE TABLE IF NOT EXISTS profiles(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,discipline TEXT DEFAULT 'Boxing',weight_class TEXT DEFAULT '',location TEXT DEFAULT '',bio TEXT DEFAULT '');CREATE TABLE IF NOT EXISTS workouts(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,title TEXT NOT NULL,category TEXT NOT NULL,log_date TEXT NOT NULL,duration INTEGER NOT NULL,sets INTEGER,reps INTEGER,rounds INTEGER,rpe REAL NOT NULL,notes TEXT DEFAULT '',completed INTEGER NOT NULL DEFAULT 1,created_at TEXT DEFAULT CURRENT_TIMESTAMP);CREATE INDEX IF NOT EXISTS idx_workouts_user_date ON workouts(user_id,log_date);CREATE TABLE IF NOT EXISTS coaches(id TEXT PRIMARY KEY,kyron_id TEXT UNIQUE,name TEXT NOT NULL,discipline TEXT NOT NULL,location TEXT DEFAULT '',experience INTEGER DEFAULT 0,bio TEXT DEFAULT '',specialties TEXT DEFAULT '',mode TEXT DEFAULT 'Hybrid',verified INTEGER DEFAULT 0,rate INTEGER DEFAULT 0,source TEXT DEFAULT 'local',updated_at TEXT DEFAULT CURRENT_TIMESTAMP);CREATE TABLE IF NOT EXISTS coach_requests(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,coach_id TEXT NOT NULL,coach_name TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',message TEXT DEFAULT '',goals TEXT DEFAULT '',mode TEXT DEFAULT 'In person',created_at TEXT DEFAULT CURRENT_TIMESTAMP);CREATE TABLE IF NOT EXISTS appointments(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,coach_id TEXT NOT NULL,coach_name TEXT NOT NULL,date TEXT NOT NULL,time TEXT NOT NULL,mode TEXT NOT NULL,message TEXT DEFAULT '',status TEXT NOT NULL DEFAULT 'pending',created_at TEXT DEFAULT CURRENT_TIMESTAMP);CREATE TABLE IF NOT EXISTS feedback(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,coach_id TEXT NOT NULL,coach_name TEXT NOT NULL,message TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP);`,
+	`CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT NOT NULL,email TEXT NOT NULL UNIQUE,password_hash TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);CREATE TABLE IF NOT EXISTS profiles(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,discipline TEXT DEFAULT 'Boxing',weight_class TEXT DEFAULT '',location TEXT DEFAULT '',bio TEXT DEFAULT '');CREATE TABLE IF NOT EXISTS workouts(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,title TEXT NOT NULL,category TEXT NOT NULL,log_date TEXT NOT NULL,duration INTEGER NOT NULL,sets INTEGER,reps INTEGER,rounds INTEGER,rpe REAL NOT NULL,notes TEXT DEFAULT '',completed INTEGER NOT NULL DEFAULT 1,created_at TEXT DEFAULT CURRENT_TIMESTAMP);CREATE INDEX IF NOT EXISTS idx_workouts_user_date ON workouts(user_id,log_date);CREATE TABLE IF NOT EXISTS coaches(id TEXT PRIMARY KEY,kyron_id TEXT UNIQUE,name TEXT NOT NULL,discipline TEXT NOT NULL,location TEXT DEFAULT '',experience INTEGER DEFAULT 0,bio TEXT DEFAULT '',specialties TEXT DEFAULT '',mode TEXT DEFAULT 'Hybrid',verified INTEGER DEFAULT 0,rate INTEGER DEFAULT 0,source TEXT DEFAULT 'local',updated_at TEXT DEFAULT CURRENT_TIMESTAMP);CREATE TABLE IF NOT EXISTS coach_requests(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,coach_id TEXT NOT NULL,coach_name TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',message TEXT DEFAULT '',goals TEXT DEFAULT '',mode TEXT DEFAULT 'In person',created_at TEXT DEFAULT CURRENT_TIMESTAMP);CREATE TABLE IF NOT EXISTS appointments(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,coach_id TEXT NOT NULL,coach_name TEXT NOT NULL,date TEXT NOT NULL,time TEXT NOT NULL,mode TEXT NOT NULL,message TEXT DEFAULT '',status TEXT NOT NULL DEFAULT 'pending',created_at TEXT DEFAULT CURRENT_TIMESTAMP);CREATE TABLE IF NOT EXISTS feedback(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,coach_id TEXT NOT NULL,coach_name TEXT NOT NULL,message TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP);CREATE TABLE IF NOT EXISTS athlete_passport_profiles(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,headline TEXT NOT NULL DEFAULT '',career_goal TEXT NOT NULL DEFAULT '',pathways_json TEXT NOT NULL DEFAULT '[]',biography TEXT NOT NULL DEFAULT '',updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);CREATE TABLE IF NOT EXISTS athlete_passport_records(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,record_type TEXT NOT NULL CHECK(record_type IN ('qualification','certification','achievement','competition','experience','milestone','other')),title TEXT NOT NULL,issuer TEXT NOT NULL DEFAULT '',description TEXT NOT NULL DEFAULT '',issued_on TEXT,evidence_url TEXT NOT NULL DEFAULT '',verification_status TEXT NOT NULL DEFAULT 'self_reported' CHECK(verification_status IN ('self_reported','coach_verified','source_verified','institute_verified')),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);CREATE INDEX IF NOT EXISTS idx_athlete_passport_records_owner ON athlete_passport_records(user_id,created_at DESC);CREATE TABLE IF NOT EXISTS athlete_passport_shares(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,recipient_name TEXT NOT NULL,recipient_type TEXT NOT NULL CHECK(recipient_type IN ('arete','institute','partner','other')),token_hash TEXT NOT NULL UNIQUE,scopes_json TEXT NOT NULL,expires_at TEXT NOT NULL,revoked_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);CREATE TABLE IF NOT EXISTS athlete_passport_share_access(id TEXT PRIMARY KEY,share_id TEXT NOT NULL REFERENCES athlete_passport_shares(id) ON DELETE CASCADE,accessed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,requester TEXT NOT NULL DEFAULT '');`,
 );
 type Authed = Request & { userId?: string };
 
@@ -108,7 +161,7 @@ function userSummary(id: string): UserSummary {
 app.get("/api/health", (_req, res) =>
 	res.json({ status: "ok", service: "akiles-athlete-api", database: "sqlite" }),
 );
-app.post("/api/auth/register", async (req, res) => {
+app.post("/api/auth/register", authRateLimit, async (req, res) => {
 	const { name, email, password } = req.body || {};
 	if (
 		typeof name !== "string" ||
@@ -127,7 +180,7 @@ app.post("/api/auth/register", async (req, res) => {
 		const hash = await bcrypt.hash(password, 12);
 		db.prepare(
 			"INSERT INTO users(id,name,email,password_hash) VALUES(?,?,?,?)",
-		).run(id, name.trim(), email.toLowerCase(), hash);
+		).run(id, name.trim(), email.trim().toLowerCase(), hash);
 		db.prepare("INSERT INTO profiles(user_id) VALUES(?)").run(id);
 		return res.status(201).json({ token: issue(id), user: userSummary(id) });
 	} catch (e: any) {
@@ -139,11 +192,11 @@ app.post("/api/auth/register", async (req, res) => {
 		});
 	}
 });
-app.post("/api/auth/login", async (req, res) => {
+app.post("/api/auth/login", authRateLimit, async (req, res) => {
 	const { email, password } = req.body || {};
 	const u = db
 		.prepare("SELECT * FROM users WHERE email=?")
-		.get(String(email || "").toLowerCase()) as any;
+		.get(String(email || "").trim().toLowerCase()) as any;
 	if (!u || !(await bcrypt.compare(String(password || ""), u.password_hash)))
 		return res.status(401).json({ error: "Email or password is incorrect." });
 	res.json({ token: issue(u.id), user: userSummary(u.id) });
@@ -159,7 +212,7 @@ app.get("/api/auth/me", auth, (req: Authed, res) => {
 app.get("/api/profile", auth, (req: Authed, res) =>
 	res.json({ profile: userSummary(req.userId!).profile }),
 );
-app.put("/api/profile", auth, (req: Authed, res) => {
+app.put("/api/profile", auth, writeRateLimit, (req: Authed, res) => {
 	const { name, discipline, weightClass, location, bio } = req.body || {};
 	if (typeof name !== "string" || name.trim().length < 2)
 		return res
@@ -267,7 +320,7 @@ app.get("/api/assigned-workouts", auth, async (req: Authed, res) => {
 		res.status(502).json({ error: message, syncStatus: "failed" });
 	}
 });
-app.post("/api/workouts", auth, (req: Authed, res) => {
+app.post("/api/workouts", auth, writeRateLimit, (req: Authed, res) => {
 	const b = req.body || {};
 	if (
 		typeof b.title !== "string" ||
@@ -332,7 +385,7 @@ app.post("/api/workouts", auth, (req: Authed, res) => {
 	}
 	res.status(201).json({ id });
 });
-app.delete("/api/workouts/:id", auth, (req: Authed, res) => {
+app.delete("/api/workouts/:id", auth, writeRateLimit, (req: Authed, res) => {
 	const result = db
 		.prepare("DELETE FROM workouts WHERE id=? AND user_id=?")
 		.run(req.params.id, req.userId);
@@ -347,6 +400,7 @@ async function kyron(pathname: string, init: RequestInit = {}) {
 	if (!KYRON_URL || !INTEGRATION_KEY)
 		throw new Error("Kyron integration is not configured.");
 	const response = await fetch(`${KYRON_URL}/api/integrations${pathname}`, {
+		 signal: AbortSignal.timeout(10000),
 		...init,
 		headers: {
 			"Content-Type": "application/json",
@@ -453,6 +507,39 @@ app.get("/api/coach-notes", auth, async (req: Authed, res) => {
 	}
 });
 
+// ---------------- CAREER PASSPORT (athlete-owned identity + explicit consent) ----------------
+const athleteRecordTypes = new Set(["qualification","certification","achievement","competition","experience","milestone","other"]);
+const athleteShareScopes = new Set(["profile","records"]);
+app.get("/api/passport", auth, (req:Authed,res)=>{
+ const id=req.userId!; const profile=db.prepare("SELECT headline,career_goal AS careerGoal,pathways_json AS pathwaysJson,biography,updated_at AS updatedAt FROM athlete_passport_profiles WHERE user_id=?").get(id) as any;
+ const records=db.prepare("SELECT id,record_type AS type,title,issuer,description,issued_on AS issuedOn,evidence_url AS evidenceUrl,verification_status AS verificationStatus,created_at AS createdAt FROM athlete_passport_records WHERE user_id=? ORDER BY created_at DESC").all(id);
+ const shares=db.prepare("SELECT id,recipient_name AS recipientName,recipient_type AS recipientType,scopes_json AS scopesJson,expires_at AS expiresAt,revoked_at AS revokedAt,created_at AS createdAt FROM athlete_passport_shares WHERE user_id=? ORDER BY created_at DESC").all(id).map((x:any)=>({...x,scopes:JSON.parse(x.scopesJson),scopesJson:undefined}));
+ res.json({profile:profile?{...profile,pathways:JSON.parse(profile.pathwaysJson),pathwaysJson:undefined}:{headline:"",careerGoal:"",pathways:[],biography:""},records,shares});
+});
+app.put("/api/passport", auth, writeRateLimit, (req:Authed,res)=>{
+ const b=req.body||{};const headline=String(b.headline||"").trim().slice(0,120);const careerGoal=String(b.careerGoal||"").trim().slice(0,240);const biography=String(b.biography||"").trim().slice(0,2000);const pathways=Array.isArray(b.pathways)?[...new Set(b.pathways.filter((x:any)=>typeof x==="string").map((x:string)=>x.trim()).filter((x:string)=>["athlete","coaching-performance","sports-business","sports-medicine-support"].includes(x)))].slice(0,4):[];
+ db.prepare(`INSERT INTO athlete_passport_profiles(user_id,headline,career_goal,pathways_json,biography,updated_at) VALUES(?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET headline=excluded.headline,career_goal=excluded.career_goal,pathways_json=excluded.pathways_json,biography=excluded.biography,updated_at=CURRENT_TIMESTAMP`).run(req.userId,headline,careerGoal,JSON.stringify(pathways),biography);res.json({success:true});
+});
+app.post("/api/passport/records", auth, writeRateLimit, (req:Authed,res)=>{
+ const b=req.body||{};const type=String(b.type||"");const title=String(b.title||"").trim();const issuer=String(b.issuer||"").trim().slice(0,160);const description=String(b.description||"").trim().slice(0,1200);const issuedOn=typeof b.issuedOn==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(b.issuedOn)?b.issuedOn:null;const evidenceUrl=String(b.evidenceUrl||"").trim();
+ if(!athleteRecordTypes.has(type)||title.length<2||title.length>160)return res.status(400).json({error:"Choose a record type and provide a title (2–160 characters)."});if(evidenceUrl&&(!/^https:\/\//i.test(evidenceUrl)||evidenceUrl.length>1000))return res.status(400).json({error:"Evidence links must be valid HTTPS URLs."});
+ const id=randomUUID();db.prepare("INSERT INTO athlete_passport_records(id,user_id,record_type,title,issuer,description,issued_on,evidence_url) VALUES(?,?,?,?,?,?,?,?)").run(id,req.userId,type,title,issuer,description,issuedOn,evidenceUrl);res.status(201).json({id,verificationStatus:"self_reported"});
+});
+app.delete("/api/passport/records/:id", auth, writeRateLimit, (req:Authed,res)=>{const r=db.prepare("DELETE FROM athlete_passport_records WHERE id=? AND user_id=?").run(req.params.id,req.userId);if(!r.changes)return res.status(404).json({error:"Passport record not found."});res.json({success:true});});
+app.post("/api/passport/shares", auth, writeRateLimit, (req:Authed,res)=>{
+ const b=req.body||{};const recipientName=String(b.recipientName||"").trim().slice(0,120);const recipientType=String(b.recipientType||"");const scopes=Array.isArray(b.scopes)?[...new Set(b.scopes.filter((x:any)=>athleteShareScopes.has(x)))]:[];const days=Number(b.validDays||30);
+ if(recipientName.length<2||!['arete','institute','partner','other'].includes(recipientType)||!scopes.length||!Number.isInteger(days)||days<1||days>90)return res.status(400).json({error:"Provide recipient, type, at least one data scope and expiry between 1 and 90 days."});
+ const id=randomUUID();const token=randomBytes(32).toString("base64url");const hash=createHash("sha256").update(token).digest("hex");const expiresAt=new Date(Date.now()+days*86400000).toISOString();db.prepare("INSERT INTO athlete_passport_shares(id,user_id,recipient_name,recipient_type,token_hash,scopes_json,expires_at) VALUES(?,?,?,?,?,?,?)").run(id,req.userId,recipientName,recipientType,hash,JSON.stringify(scopes),expiresAt);res.status(201).json({id,shareToken:token,expiresAt,warning:"Copy this token now. It will not be shown again."});
+});
+app.delete("/api/passport/shares/:id", auth, writeRateLimit, (req:Authed,res)=>{const r=db.prepare("UPDATE athlete_passport_shares SET revoked_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND revoked_at IS NULL").run(req.params.id,req.userId);if(!r.changes)return res.status(404).json({error:"Active share not found."});res.json({success:true});});
+app.get("/api/passport/shared/:token", rateLimit(30, 60 * 1000), (req,res)=>{
+ const hash=createHash("sha256").update(String(req.params.token||"")).digest("hex");const share=db.prepare("SELECT * FROM athlete_passport_shares WHERE token_hash=? AND revoked_at IS NULL AND datetime(expires_at)>CURRENT_TIMESTAMP").get(hash) as any;if(!share)return res.status(404).json({error:"This Career Passport share is invalid, expired or revoked."});
+ const user=db.prepare("SELECT id,name FROM users WHERE id=?").get(share.user_id) as any;if(!user)return res.status(404).json({error:"Passport owner unavailable."});db.prepare("INSERT INTO athlete_passport_share_access(id,share_id,requester) VALUES(?,?,?)").run(randomUUID(),share.id,String(req.headers["x-share-client"]||"").slice(0,120));const scopes=JSON.parse(share.scopes_json);const out:any={owner:{name:user.name},expiresAt:share.expires_at};
+ if(scopes.includes("profile")){const p=db.prepare("SELECT headline,career_goal AS careerGoal,pathways_json AS pathwaysJson,biography FROM athlete_passport_profiles WHERE user_id=?").get(share.user_id) as any;out.profile=p?{...p,pathways:JSON.parse(p.pathwaysJson),pathwaysJson:undefined}:null;}
+ if(scopes.includes("records"))out.records=db.prepare("SELECT record_type AS type,title,issuer,description,issued_on AS issuedOn,verification_status AS verificationStatus FROM athlete_passport_records WHERE user_id=? ORDER BY created_at DESC").all(share.user_id);
+ res.setHeader("Cache-Control","no-store");res.json(out);
+});
+
 app.get("/api/feedback", auth, (req: Authed, res) => {
 	const feedback = db
 		.prepare(
@@ -461,6 +548,28 @@ app.get("/api/feedback", auth, (req: Authed, res) => {
 		.all(req.userId);
 	res.json({ feedback });
 });
-app.listen(PORT, () =>
-	console.log(`Akiles Athlete API listening on http://localhost:${PORT}`),
+app.use((_req, res) => res.status(404).json({ error: "Route not found." }));
+app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  const message = error instanceof Error ? error.message : "Unexpected server error.";
+  if (message === "Origin is not allowed by CORS.") return res.status(403).json({ error: message });
+  if (error instanceof SyntaxError) return res.status(400).json({ error: "Request body contains invalid JSON." });
+  console.error("Unhandled API error:", error);
+  return res.status(500).json({ error: "Internal server error." });
+});
+
+const server = app.listen(PORT, () =>
+  console.log(`Akiles Athlete API listening on port ${PORT}; database=${dbPath}`),
 );
+
+function shutdown(signal: string) {
+  console.log(`${signal} received; closing Akiles API and SQLite database.`);
+  server.close(() => {
+    try { db.pragma("wal_checkpoint(TRUNCATE)"); } catch (error) { console.error("WAL checkpoint failed:", error); }
+    db.close();
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(1), 10000).unref();
+}
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
+

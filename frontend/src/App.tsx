@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import CareerPassport from "./CareerPassport";
 import {
 	Activity,
 	ArrowDownRight,
@@ -114,6 +115,7 @@ const nav = [
 	["onboarding", "Onboarding", Bell],
 	["statistics", "The Ascension", BarChart3],
 	["profile", "Athlete Profile", UserRound],
+	["passport", "Career Passport", ShieldCheck],
 ] as const;
 const dateToday = () => new Date().toISOString().slice(0, 10);
 class ApiError extends Error {
@@ -458,6 +460,7 @@ function App() {
 					{page === "statistics" && (
 						<Statistics workouts={workouts} totals={totals} />
 					)}
+					{page === "passport" && <CareerPassport token={token} />}
 					{page === "profile" && (
 						<Profile
 							profile={profile}

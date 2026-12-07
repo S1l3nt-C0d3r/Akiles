@@ -4,9 +4,10 @@ dist/
 .env.*
 !.env.example
 *.sqlite
-*.sqlite-shm
-*.sqlite-wal
-backend/node_modules/
-backend/dist/
-backend/.env
-backend/data/
+*.sqlite-*
+*.db
+*.db-*
+coverage/
+playwright-report/
+test-results/
+.DS_Store
