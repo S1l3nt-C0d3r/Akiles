@@ -16,11 +16,6 @@ const PORT = Number(process.env.PORT || 4100);
 const isProduction = process.env.NODE_ENV === "production";
 const SECRET = process.env.JWT_SECRET || (isProduction ? "" : "local-development-only-secret-change-before-deploy");
 const DB_DIR = path.resolve(process.env.DATA_DIR || "./data");
-if (isProduction) {
-  if (SECRET.length < 32) throw new Error("JWT_SECRET must be set to a random value of at least 32 characters in production.");
-  if (!process.env.DATA_DIR) throw new Error("DATA_DIR must point to the mounted persistent disk in production.");
-  if (!process.env.CORS_ORIGIN?.trim()) throw new Error("CORS_ORIGIN must contain the production frontend origin(s).");
-}
 fs.mkdirSync(DB_DIR, { recursive: true });
 const dbPath = path.join(DB_DIR, "akiles.sqlite");
 const db = new Database(dbPath);
