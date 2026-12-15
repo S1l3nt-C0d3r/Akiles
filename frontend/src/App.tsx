@@ -174,6 +174,7 @@ function App() {
 	const [notice, setNotice] = useState("");
 	const [error, setError] = useState("");
 	const [showWorkout, setShowWorkout] = useState(false);
+	const [unassigningCoach, setUnassigningCoach] = useState(false);
 	const [query, setQuery] = useState("");
 	const [mobileNav, setMobileNav] = useState(false);
 	const flash = (s: string) => {
@@ -315,6 +316,27 @@ function App() {
 		}
 	};
 
+	const unassignCoach = async () => {
+		if (!relationship || unassigningCoach) return;
+		const coachName = relationship.coachName || "your coach";
+		const confirmed = window.confirm(
+			`Unassign ${coachName}? They will lose access to your active coaching relationship. Your athlete account and training history will be kept.`,
+		);
+		if (!confirmed) return;
+
+		setUnassigningCoach(true);
+		setError("");
+		try {
+			await request("/relationship", { method: "DELETE" }, token);
+			await load();
+			flash("Coach unassigned. Your training records have been kept.");
+		} catch (e) {
+			setError((e as Error).message || "Could not unassign coach.");
+		} finally {
+			setUnassigningCoach(false);
+		}
+	};
+
 	return (
 		<div className="app-shell">
 			<aside className={`sidebar ${mobileNav ? "open" : ""}`}>
@@ -410,6 +432,8 @@ function App() {
 							workouts={workouts}
 							activeCoach={activeCoach}
 							pending={pendingInvitation}
+							onUnassignCoach={unassignCoach}
+							unassigningCoach={unassigningCoach}
 							onNavigate={setPage}
 							feedback={feedback}
 							coachNotes={coachNotes}
@@ -677,6 +701,8 @@ function Dashboard({
 	workouts,
 	activeCoach,
 	pending,
+	onUnassignCoach,
+	unassigningCoach,
 	onNavigate,
 	feedback,
 	coachNotes,
@@ -814,6 +840,13 @@ function Dashboard({
 								onClick={() => onNavigate("coaches")}
 							>
 								VIEW COACH PROFILE
+							</button>
+							<button
+								className="secondary-button danger"
+								onClick={onUnassignCoach}
+								disabled={unassigningCoach}
+							>
+								{unassigningCoach ? "UNASSIGNING…" : "UNASSIGN COACH"}
 							</button>
 						</div>
 					) : pending ? (

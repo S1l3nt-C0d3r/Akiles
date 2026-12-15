@@ -72,6 +72,14 @@ const writeRateLimit = rateLimit(60, 60 * 1000);
 db.exec(
 	`CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT NOT NULL,email TEXT NOT NULL UNIQUE,password_hash TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);CREATE TABLE IF NOT EXISTS profiles(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,discipline TEXT DEFAULT 'Boxing',weight_class TEXT DEFAULT '',location TEXT DEFAULT '',bio TEXT DEFAULT '');CREATE TABLE IF NOT EXISTS workouts(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,title TEXT NOT NULL,category TEXT NOT NULL,log_date TEXT NOT NULL,duration INTEGER NOT NULL,sets INTEGER,reps INTEGER,rounds INTEGER,rpe REAL NOT NULL,notes TEXT DEFAULT '',completed INTEGER NOT NULL DEFAULT 1,created_at TEXT DEFAULT CURRENT_TIMESTAMP);CREATE INDEX IF NOT EXISTS idx_workouts_user_date ON workouts(user_id,log_date);CREATE TABLE IF NOT EXISTS coaches(id TEXT PRIMARY KEY,kyron_id TEXT UNIQUE,name TEXT NOT NULL,discipline TEXT NOT NULL,location TEXT DEFAULT '',experience INTEGER DEFAULT 0,bio TEXT DEFAULT '',specialties TEXT DEFAULT '',mode TEXT DEFAULT 'Hybrid',verified INTEGER DEFAULT 0,rate INTEGER DEFAULT 0,source TEXT DEFAULT 'local',updated_at TEXT DEFAULT CURRENT_TIMESTAMP);CREATE TABLE IF NOT EXISTS coach_requests(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,coach_id TEXT NOT NULL,coach_name TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',message TEXT DEFAULT '',goals TEXT DEFAULT '',mode TEXT DEFAULT 'In person',created_at TEXT DEFAULT CURRENT_TIMESTAMP);CREATE TABLE IF NOT EXISTS appointments(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,coach_id TEXT NOT NULL,coach_name TEXT NOT NULL,date TEXT NOT NULL,time TEXT NOT NULL,mode TEXT NOT NULL,message TEXT DEFAULT '',status TEXT NOT NULL DEFAULT 'pending',created_at TEXT DEFAULT CURRENT_TIMESTAMP);CREATE TABLE IF NOT EXISTS feedback(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,coach_id TEXT NOT NULL,coach_name TEXT NOT NULL,message TEXT NOT NULL,created_at TEXT DEFAULT CURRENT_TIMESTAMP);CREATE TABLE IF NOT EXISTS athlete_passport_profiles(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,headline TEXT NOT NULL DEFAULT '',career_goal TEXT NOT NULL DEFAULT '',pathways_json TEXT NOT NULL DEFAULT '[]',biography TEXT NOT NULL DEFAULT '',updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);CREATE TABLE IF NOT EXISTS athlete_passport_records(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,record_type TEXT NOT NULL CHECK(record_type IN ('qualification','certification','achievement','competition','experience','milestone','other')),title TEXT NOT NULL,issuer TEXT NOT NULL DEFAULT '',description TEXT NOT NULL DEFAULT '',issued_on TEXT,evidence_url TEXT NOT NULL DEFAULT '',verification_status TEXT NOT NULL DEFAULT 'self_reported' CHECK(verification_status IN ('self_reported','coach_verified','source_verified','institute_verified')),created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);CREATE INDEX IF NOT EXISTS idx_athlete_passport_records_owner ON athlete_passport_records(user_id,created_at DESC);CREATE TABLE IF NOT EXISTS athlete_passport_shares(id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,recipient_name TEXT NOT NULL,recipient_type TEXT NOT NULL CHECK(recipient_type IN ('arete','institute','partner','other')),token_hash TEXT NOT NULL UNIQUE,scopes_json TEXT NOT NULL,expires_at TEXT NOT NULL,revoked_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);CREATE TABLE IF NOT EXISTS athlete_passport_share_access(id TEXT PRIMARY KEY,share_id TEXT NOT NULL REFERENCES athlete_passport_shares(id) ON DELETE CASCADE,accessed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,requester TEXT NOT NULL DEFAULT '');`,
 );
+// Additive roadmap storage; does not alter or delete existing Passport records.
+db.exec(`CREATE TABLE IF NOT EXISTS athlete_passport_roadmaps (
+ user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ goal_key TEXT NOT NULL,
+ start_checkpoint TEXT NOT NULL,
+ progress_json TEXT NOT NULL DEFAULT '{}',
+ updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);`);
 type Authed = Request & { userId?: string };
 
 function auth(req: Authed, res: Response, next: NextFunction) {
@@ -408,6 +416,25 @@ async function kyron(pathname: string, init: RequestInit = {}) {
 		throw new Error(data.error || `Kyron API returned ${response.status}.`);
 	return data;
 }
+
+function passportSnapshot(userId: string) {
+ const user = userSummary(userId);
+ const p = db.prepare("SELECT headline,career_goal AS careerGoal,pathways_json AS pathwaysJson,biography FROM athlete_passport_profiles WHERE user_id=?").get(userId) as any;
+ const records = db.prepare("SELECT id,record_type AS type,title,issuer,description,issued_on AS issuedOn,verification_status AS verificationStatus,created_at AS createdAt FROM athlete_passport_records WHERE user_id=? ORDER BY created_at DESC").all(userId);
+ const r = db.prepare("SELECT goal_key AS goal,start_checkpoint AS startCheckpoint,progress_json AS progressJson,updated_at AS updatedAt FROM athlete_passport_roadmaps WHERE user_id=?").get(userId) as any;
+ const profile={headline:p?.headline||"",careerGoal:p?.careerGoal||"",pathways:p?JSON.parse(p.pathwaysJson):[],biography:p?.biography||""};
+ const roadmap=r?{goal:r.goal,startCheckpoint:r.startCheckpoint,progress:JSON.parse(r.progressJson),updatedAt:r.updatedAt}:{goal:null,startCheckpoint:null,progress:{}};
+ return { athleteName:user.name, profile, roadmap, records };
+}
+async function syncPassportToKyron(userId: string) {
+ if (!KYRON_URL || !INTEGRATION_KEY) return;
+ const snapshot=passportSnapshot(userId);
+ const email=userSummary(userId).email.toLowerCase();
+ const rel=await kyron(`/relationship?email=${encodeURIComponent(email)}`);
+ if (!rel.relationship?.athleteId) return;
+ await kyron("/athlete-passports",{method:"POST",body:JSON.stringify({athleteId:rel.relationship.athleteId,athleteEmail:email,passport:snapshot})});
+}
+async function syncPassportBestEffort(userId:string) { try { await syncPassportToKyron(userId); } catch(e) { console.error("Career Passport sync to Kyron failed:",e); } }
 app.get("/api/coaches", auth, async (_req, res) => {
 	try {
 		const data = await kyron("/coaches");
@@ -458,7 +485,8 @@ app.post(
 					body: JSON.stringify({ athleteEmail: email, decision }),
 				},
 			);
-			res.json(data);
+			if (decision === "accepted") await syncPassportBestEffort(req.userId!);
+      res.json(data);
 		} catch (error) {
 			res.status(502).json({
 				error:
@@ -502,37 +530,52 @@ app.get("/api/coach-notes", auth, async (req: Authed, res) => {
 	}
 });
 
-// ---------------- CAREER PASSPORT (athlete-owned identity + explicit consent) ----------------
+// ---------------- CAREER PASSPORT (athlete-owned identity + roadmap + consent) ----------------
 const athleteRecordTypes = new Set(["qualification","certification","achievement","competition","experience","milestone","other"]);
 const athleteShareScopes = new Set(["profile","records"]);
-app.get("/api/passport", auth, (req:Authed,res)=>{
- const id=req.userId!; const profile=db.prepare("SELECT headline,career_goal AS careerGoal,pathways_json AS pathwaysJson,biography,updated_at AS updatedAt FROM athlete_passport_profiles WHERE user_id=?").get(id) as any;
- const records=db.prepare("SELECT id,record_type AS type,title,issuer,description,issued_on AS issuedOn,evidence_url AS evidenceUrl,verification_status AS verificationStatus,created_at AS createdAt FROM athlete_passport_records WHERE user_id=? ORDER BY created_at DESC").all(id);
- const shares=db.prepare("SELECT id,recipient_name AS recipientName,recipient_type AS recipientType,scopes_json AS scopesJson,expires_at AS expiresAt,revoked_at AS revokedAt,created_at AS createdAt FROM athlete_passport_shares WHERE user_id=? ORDER BY created_at DESC").all(id).map((x:any)=>({...x,scopes:JSON.parse(x.scopesJson),scopesJson:undefined}));
- res.json({profile:profile?{...profile,pathways:JSON.parse(profile.pathwaysJson),pathwaysJson:undefined}:{headline:"",careerGoal:"",pathways:[],biography:""},records,shares});
-});
-app.put("/api/passport", auth, writeRateLimit, (req:Authed,res)=>{
+const roadmapCheckpoints:Record<string,string[]> = {
+ professional_sport:["sport_foundation","sport_readiness","sport_local","sport_state","sport_national","sport_elite","sport_olympic"],
+ promotional_fighter:["promo_foundation","promo_amateur_ready","promo_amateur_record","promo_advanced_amateur","promo_pro_ready","promo_debut","promo_entry"],
+ self_defence:["defence_awareness","defence_physical","defence_practical","defence_advanced","defence_specialist","defence_instructor"]
+};
+const roadmapStartLevels:Record<string,string[]> = {
+ professional_sport:["beginner","recreational","trained","novice","amateur","elite","contender"],
+ promotional_fighter:["beginner","recreational","trained","novice","amateur","elite","professional"],
+ self_defence:["beginner","recreational","trained","scenario","advanced","specialist","instructor"]
+};
+function readPassport(userId:string) {
+ const profile=db.prepare("SELECT headline,career_goal AS careerGoal,pathways_json AS pathwaysJson,biography,updated_at AS updatedAt FROM athlete_passport_profiles WHERE user_id=?").get(userId) as any;
+ const records=db.prepare("SELECT id,record_type AS type,title,issuer,description,issued_on AS issuedOn,evidence_url AS evidenceUrl,verification_status AS verificationStatus,created_at AS createdAt FROM athlete_passport_records WHERE user_id=? ORDER BY created_at DESC").all(userId);
+ const shares=db.prepare("SELECT id,recipient_name AS recipientName,recipient_type AS recipientType,scopes_json AS scopesJson,expires_at AS expiresAt,revoked_at AS revokedAt,created_at AS createdAt FROM athlete_passport_shares WHERE user_id=? ORDER BY created_at DESC").all(userId).map((x:any)=>({...x,scopes:JSON.parse(x.scopesJson),scopesJson:undefined}));
+ const rr=db.prepare("SELECT goal_key AS goal,start_checkpoint AS startCheckpoint,progress_json AS progressJson,updated_at AS updatedAt FROM athlete_passport_roadmaps WHERE user_id=?").get(userId) as any;
+ return {profile:profile?{...profile,pathways:JSON.parse(profile.pathwaysJson),pathwaysJson:undefined}:{headline:"",careerGoal:"",pathways:[],biography:""},records,shares,roadmap:rr?{goal:rr.goal,startCheckpoint:rr.startCheckpoint,progress:JSON.parse(rr.progressJson),updatedAt:rr.updatedAt}:{goal:null,startCheckpoint:null,progress:{}}};
+}
+app.get("/api/passport", auth, async (req:Authed,res)=>{ const result=readPassport(req.userId!); await syncPassportBestEffort(req.userId!); res.setHeader("Cache-Control","no-store");res.json(result); });
+app.put("/api/passport", auth, writeRateLimit, async (req:Authed,res)=>{
  const b=req.body||{};const headline=String(b.headline||"").trim().slice(0,120);const careerGoal=String(b.careerGoal||"").trim().slice(0,240);const biography=String(b.biography||"").trim().slice(0,2000);const pathways=Array.isArray(b.pathways)?[...new Set(b.pathways.filter((x:any)=>typeof x==="string").map((x:string)=>x.trim()).filter((x:string)=>["athlete","coaching-performance","sports-business","sports-medicine-support"].includes(x)))].slice(0,4):[];
- db.prepare(`INSERT INTO athlete_passport_profiles(user_id,headline,career_goal,pathways_json,biography,updated_at) VALUES(?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET headline=excluded.headline,career_goal=excluded.career_goal,pathways_json=excluded.pathways_json,biography=excluded.biography,updated_at=CURRENT_TIMESTAMP`).run(req.userId,headline,careerGoal,JSON.stringify(pathways),biography);res.json({success:true});
+ db.prepare(`INSERT INTO athlete_passport_profiles(user_id,headline,career_goal,pathways_json,biography,updated_at) VALUES(?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET headline=excluded.headline,career_goal=excluded.career_goal,pathways_json=excluded.pathways_json,biography=excluded.biography,updated_at=CURRENT_TIMESTAMP`).run(req.userId,headline,careerGoal,JSON.stringify(pathways),biography);await syncPassportBestEffort(req.userId!);res.json({success:true});
 });
-app.post("/api/passport/records", auth, writeRateLimit, (req:Authed,res)=>{
- const b=req.body||{};const type=String(b.type||"");const title=String(b.title||"").trim();const issuer=String(b.issuer||"").trim().slice(0,160);const description=String(b.description||"").trim().slice(0,1200);const issuedOn=typeof b.issuedOn==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(b.issuedOn)?b.issuedOn:null;const evidenceUrl=String(b.evidenceUrl||"").trim();
- if(!athleteRecordTypes.has(type)||title.length<2||title.length>160)return res.status(400).json({error:"Choose a record type and provide a title (2–160 characters)."});if(evidenceUrl&&(!/^https:\/\//i.test(evidenceUrl)||evidenceUrl.length>1000))return res.status(400).json({error:"Evidence links must be valid HTTPS URLs."});
- const id=randomUUID();db.prepare("INSERT INTO athlete_passport_records(id,user_id,record_type,title,issuer,description,issued_on,evidence_url) VALUES(?,?,?,?,?,?,?,?)").run(id,req.userId,type,title,issuer,description,issuedOn,evidenceUrl);res.status(201).json({id,verificationStatus:"self_reported"});
+app.put("/api/passport/roadmap", auth, writeRateLimit, async (req:Authed,res)=>{
+ const goal=String(req.body?.goal||"");const start=String(req.body?.startCheckpoint||"");if(!roadmapStartLevels[goal]?.includes(start))return res.status(400).json({error:"Choose a valid goal and starting level for that pathway."});
+ db.prepare(`INSERT INTO athlete_passport_roadmaps(user_id,goal_key,start_checkpoint,progress_json,updated_at) VALUES(?,?,?,'{}',CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET goal_key=excluded.goal_key,start_checkpoint=excluded.start_checkpoint,progress_json=CASE WHEN goal_key=excluded.goal_key AND start_checkpoint=excluded.start_checkpoint THEN progress_json ELSE '{}' END,updated_at=CURRENT_TIMESTAMP`).run(req.userId,goal,start);await syncPassportBestEffort(req.userId!);res.json({success:true,roadmap:readPassport(req.userId!).roadmap});
 });
-app.delete("/api/passport/records/:id", auth, writeRateLimit, (req:Authed,res)=>{const r=db.prepare("DELETE FROM athlete_passport_records WHERE id=? AND user_id=?").run(req.params.id,req.userId);if(!r.changes)return res.status(404).json({error:"Passport record not found."});res.json({success:true});});
+app.put("/api/passport/roadmap/progress", auth, writeRateLimit, async (req:Authed,res)=>{
+ const checkpointId=String(req.body?.checkpointId||"");const status=String(req.body?.status||"");if(!["in_progress","submitted","not_started"].includes(status))return res.status(400).json({error:"Only the coach can verify a checkpoint."});
+ const row=db.prepare("SELECT goal_key AS goal,progress_json AS progressJson FROM athlete_passport_roadmaps WHERE user_id=?").get(req.userId!) as any;if(!row)return res.status(409).json({error:"Choose and save a roadmap first."});if(!roadmapCheckpoints[row.goal]?.includes(checkpointId))return res.status(400).json({error:"Checkpoint does not belong to your selected roadmap."});
+ const progress=JSON.parse(row.progressJson||"{}");progress[checkpointId]=status;db.prepare("UPDATE athlete_passport_roadmaps SET progress_json=?,updated_at=CURRENT_TIMESTAMP WHERE user_id=?").run(JSON.stringify(progress),req.userId);await syncPassportBestEffort(req.userId!);res.json({success:true,roadmap:readPassport(req.userId!).roadmap});
+});
+app.post("/api/passport/records", auth, writeRateLimit, async (req:Authed,res)=>{
+ const b=req.body||{};const type=String(b.type||"");const title=String(b.title||"").trim();const issuer=String(b.issuer||"").trim().slice(0,160);const description=String(b.description||"").trim().slice(0,1200);const issuedOn=typeof b.issuedOn==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(b.issuedOn)?b.issuedOn:null;const evidenceUrl=String(b.evidenceUrl||"").trim();if(!athleteRecordTypes.has(type)||title.length<2||title.length>160)return res.status(400).json({error:"Choose a record type and provide a title (2–160 characters)."});if(evidenceUrl&&(!/^https:\/\//i.test(evidenceUrl)||evidenceUrl.length>1000))return res.status(400).json({error:"Evidence links must be valid HTTPS URLs."});
+ const id=randomUUID();db.prepare("INSERT INTO athlete_passport_records(id,user_id,record_type,title,issuer,description,issued_on,evidence_url) VALUES(?,?,?,?,?,?,?,?)").run(id,req.userId,type,title,issuer,description,issuedOn,evidenceUrl);await syncPassportBestEffort(req.userId!);res.status(201).json({id,verificationStatus:"self_reported"});
+});
+app.delete("/api/passport/records/:id", auth, writeRateLimit, async (req:Authed,res)=>{const r=db.prepare("DELETE FROM athlete_passport_records WHERE id=? AND user_id=?").run(req.params.id,req.userId);if(!r.changes)return res.status(404).json({error:"Passport record not found."});await syncPassportBestEffort(req.userId!);res.json({success:true});});
 app.post("/api/passport/shares", auth, writeRateLimit, (req:Authed,res)=>{
- const b=req.body||{};const recipientName=String(b.recipientName||"").trim().slice(0,120);const recipientType=String(b.recipientType||"");const scopes=Array.isArray(b.scopes)?[...new Set(b.scopes.filter((x:any)=>athleteShareScopes.has(x)))]:[];const days=Number(b.validDays||30);
- if(recipientName.length<2||!['arete','institute','partner','other'].includes(recipientType)||!scopes.length||!Number.isInteger(days)||days<1||days>90)return res.status(400).json({error:"Provide recipient, type, at least one data scope and expiry between 1 and 90 days."});
+ const b=req.body||{};const recipientName=String(b.recipientName||"").trim().slice(0,120);const recipientType=String(b.recipientType||"");const scopes=Array.isArray(b.scopes)?[...new Set(b.scopes.filter((x:any)=>athleteShareScopes.has(x)))]:[];const days=Number(b.validDays||30);if(recipientName.length<2||!['arete','institute','partner','other'].includes(recipientType)||!scopes.length||!Number.isInteger(days)||days<1||days>90)return res.status(400).json({error:"Provide recipient, type, at least one data scope and expiry between 1 and 90 days."});
  const id=randomUUID();const token=randomBytes(32).toString("base64url");const hash=createHash("sha256").update(token).digest("hex");const expiresAt=new Date(Date.now()+days*86400000).toISOString();db.prepare("INSERT INTO athlete_passport_shares(id,user_id,recipient_name,recipient_type,token_hash,scopes_json,expires_at) VALUES(?,?,?,?,?,?,?)").run(id,req.userId,recipientName,recipientType,hash,JSON.stringify(scopes),expiresAt);res.status(201).json({id,shareToken:token,expiresAt,warning:"Copy this token now. It will not be shown again."});
 });
 app.delete("/api/passport/shares/:id", auth, writeRateLimit, (req:Authed,res)=>{const r=db.prepare("UPDATE athlete_passport_shares SET revoked_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND revoked_at IS NULL").run(req.params.id,req.userId);if(!r.changes)return res.status(404).json({error:"Active share not found."});res.json({success:true});});
 app.get("/api/passport/shared/:token", rateLimit(30, 60 * 1000), (req,res)=>{
- const hash=createHash("sha256").update(String(req.params.token||"")).digest("hex");const share=db.prepare("SELECT * FROM athlete_passport_shares WHERE token_hash=? AND revoked_at IS NULL AND datetime(expires_at)>CURRENT_TIMESTAMP").get(hash) as any;if(!share)return res.status(404).json({error:"This Career Passport share is invalid, expired or revoked."});
- const user=db.prepare("SELECT id,name FROM users WHERE id=?").get(share.user_id) as any;if(!user)return res.status(404).json({error:"Passport owner unavailable."});db.prepare("INSERT INTO athlete_passport_share_access(id,share_id,requester) VALUES(?,?,?)").run(randomUUID(),share.id,String(req.headers["x-share-client"]||"").slice(0,120));const scopes=JSON.parse(share.scopes_json);const out:any={owner:{name:user.name},expiresAt:share.expires_at};
- if(scopes.includes("profile")){const p=db.prepare("SELECT headline,career_goal AS careerGoal,pathways_json AS pathwaysJson,biography FROM athlete_passport_profiles WHERE user_id=?").get(share.user_id) as any;out.profile=p?{...p,pathways:JSON.parse(p.pathwaysJson),pathwaysJson:undefined}:null;}
- if(scopes.includes("records"))out.records=db.prepare("SELECT record_type AS type,title,issuer,description,issued_on AS issuedOn,verification_status AS verificationStatus FROM athlete_passport_records WHERE user_id=? ORDER BY created_at DESC").all(share.user_id);
- res.setHeader("Cache-Control","no-store");res.json(out);
+ const hash=createHash("sha256").update(String(req.params.token||"")).digest("hex");const share=db.prepare("SELECT * FROM athlete_passport_shares WHERE token_hash=? AND revoked_at IS NULL AND datetime(expires_at)>CURRENT_TIMESTAMP").get(hash) as any;if(!share)return res.status(404).json({error:"This Career Passport share is invalid, expired or revoked."});const user=db.prepare("SELECT id,name FROM users WHERE id=?").get(share.user_id) as any;if(!user)return res.status(404).json({error:"Passport owner unavailable."});db.prepare("INSERT INTO athlete_passport_share_access(id,share_id,requester) VALUES(?,?,?)").run(randomUUID(),share.id,String(req.headers["x-share-client"]||"").slice(0,120));const scopes=JSON.parse(share.scopes_json);const out:any={owner:{name:user.name},expiresAt:share.expires_at};if(scopes.includes("profile")){const p=db.prepare("SELECT headline,career_goal AS careerGoal,pathways_json AS pathwaysJson,biography FROM athlete_passport_profiles WHERE user_id=?").get(share.user_id) as any;out.profile=p?{...p,pathways:JSON.parse(p.pathwaysJson),pathwaysJson:undefined}:null;}if(scopes.includes("records"))out.records=db.prepare("SELECT record_type AS type,title,issuer,description,issued_on AS issuedOn,verification_status AS verificationStatus FROM athlete_passport_records WHERE user_id=? ORDER BY created_at DESC").all(share.user_id);res.setHeader("Cache-Control","no-store");res.json(out);
 });
 
 app.get("/api/feedback", auth, (req: Authed, res) => {
