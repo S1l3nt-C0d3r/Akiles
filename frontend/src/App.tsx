@@ -194,16 +194,20 @@ function App() {
 				throw new Error("Account not found. Please sign in again.");
 			}
 			setUser(me.user);
-			setProfile(
-				me.user.profile || {
-					name: me.user.name,
-					email: me.user.email,
-					discipline: "Boxing",
-					weightClass: "",
-					location: "",
-					bio: "",
-				},
-			);
+			// The API keeps identity in users and sporting details in profiles.
+			// Merge both records; replacing this with me.user.profile alone drops
+			// name/email because those fields are not part of the profiles table.
+			setProfile({
+				name: me.user.name || "",
+				email: me.user.email || "",
+				discipline: "Boxing",
+				weightClass: "",
+				location: "",
+				bio: "",
+				...(me.user.profile || {}),
+				name: me.user.name || "",
+				email: me.user.email || "",
+			});
 			const results = await Promise.allSettled([
 				request("/workouts", {}, t),
 				request("/assigned-workouts", {}, t),
@@ -1819,105 +1823,53 @@ function Statistics({ workouts, totals }: any) {
 }
 function Profile({ profile, onSave }: any) {
 	const [f, setF] = useState(profile);
+	const [saving, setSaving] = useState(false);
+	const [saveError, setSaveError] = useState("");
+	const [saveNotice, setSaveNotice] = useState("");
 	useEffect(() => setF(profile), [profile]);
 	const change = (k: string, v: string) => setF((p: any) => ({ ...p, [k]: v }));
+	const submit = async (e: any) => {
+		e.preventDefault();
+		setSaving(true);
+		setSaveError("");
+		setSaveNotice("");
+		try {
+			await onSave(f);
+			setSaveNotice("Your athlete profile has been saved.");
+		} catch (error) {
+			setSaveError(error instanceof Error ? error.message : "Could not save your profile.");
+		} finally {
+			setSaving(false);
+		}
+	};
 	return (
-		<>
+		<div className="athlete-profile-page">
 			<PageHead
 				eyebrow="ATHLETE PROFILE / IDENTITY"
 				title="Know your craft."
 				desc="Keep your athlete profile current. This information helps coaches understand your background and goals."
 			/>
-			<section className="panel profile-panel">
+			<section className="panel athlete-profile-panel">
 				<div className="panel-head">
-					<div>
-						<div className="eyebrow">PERSONAL RECORD</div>
-						<h3>Athlete details</h3>
-					</div>
+					<div><div className="eyebrow">PERSONAL RECORD</div><h3>Athlete details</h3></div>
 					<UserRound size={18} />
 				</div>
-				<form
-					onSubmit={(e) => {
-						e.preventDefault();
-						onSave(f);
-					}}
-				>
-					<div className="form-grid">
-						<label>
-							FULL NAME
-							<input
-								required
-								value={f.name || ""}
-								onChange={(e) => change("name", e.target.value)}
-							/>
-						</label>
-						<label>
-							EMAIL
-							<input disabled value={f.email || ""} />
-						</label>
-						<label>
-							PRIMARY DISCIPLINE
-							<select
-								value={f.discipline || "Boxing"}
-								onChange={(e) => change("discipline", e.target.value)}
-							>
-								{[
-									"Boxing",
-									"Kickboxing",
-									"Muay Thai",
-									"MMA",
-									"Wrestling",
-									"Other",
-								].map((x) => (
-									<option>{x}</option>
-								))}
-							</select>
-						</label>
-						<label>
-							WEIGHT CLASS
-							<input
-								value={f.weightClass || ""}
-								onChange={(e) => change("weightClass", e.target.value)}
-								placeholder="e.g. Welterweight"
-							/>
-						</label>
-						<label className="wide">
-							TRAINING LOCATION
-							<input
-								value={f.location || ""}
-								onChange={(e) => change("location", e.target.value)}
-								placeholder="City / preferred training area"
-							/>
-						</label>
-						<label className="wide">
-							ATHLETE BIO
-							<textarea
-								rows={4}
-								value={f.bio || ""}
-								onChange={(e) => change("bio", e.target.value)}
-								placeholder="Your experience, goals and background…"
-							/>
-						</label>
+				<form onSubmit={submit}>
+					<div className="athlete-profile-grid">
+						<label className="athlete-profile-field">FULL NAME<input required minLength={2} maxLength={120} value={f.name || ""} onChange={(e) => change("name", e.target.value)} /></label>
+						<label className="athlete-profile-field">EMAIL<input disabled value={f.email || ""} /></label>
+						<label className="athlete-profile-field">PRIMARY DISCIPLINE<select value={f.discipline || "Boxing"} onChange={(e) => change("discipline", e.target.value)}>{["Boxing", "Kickboxing", "Muay Thai", "MMA", "Wrestling", "Other"].map((x) => <option key={x} value={x}>{x}</option>)}</select></label>
+						<label className="athlete-profile-field">WEIGHT CLASS<input maxLength={80} value={f.weightClass || ""} onChange={(e) => change("weightClass", e.target.value)} placeholder="e.g. Welterweight" /></label>
+						<label className="athlete-profile-field full">TRAINING LOCATION<input maxLength={120} value={f.location || ""} onChange={(e) => change("location", e.target.value)} placeholder="City / preferred training area" /></label>
+						<label className="athlete-profile-field full">ATHLETE BIO<textarea rows={5} maxLength={1000} value={f.bio || ""} onChange={(e) => change("bio", e.target.value)} placeholder="Your experience, goals and background…" /></label>
 					</div>
-					<div className="modal-actions">
-						<button className="gold-button">
-							SAVE PROFILE <Check size={15} />
-						</button>
-					</div>
+					{saveError && <div className="athlete-profile-feedback error" role="alert">{saveError}</div>}
+					{saveNotice && <div className="athlete-profile-feedback success" role="status">{saveNotice}</div>}
+					<div className="athlete-profile-actions"><button className="gold-button" type="submit" disabled={saving}>{saving ? "SAVING…" : "SAVE PROFILE"} <Check size={15} /></button></div>
 				</form>
 			</section>
-			<div className="privacy-note">
-				<ShieldCheck size={17} />
-				<div>
-					<b>YOUR DATA, YOUR CONTROL</b>
-					<span>
-						Your profile and workout records are stored in your Akiles account
-						database. Your private video library remains in this browser's local
-						storage.
-					</span>
-				</div>
-			</div>
-		</>
+			<div className="privacy-note"><ShieldCheck size={17} /><div><b>YOUR DATA, YOUR CONTROL</b><span>Your profile and workout records are stored in your Akiles account database. Your private video library remains in this browser's local storage.</span></div></div>
+		</div>
 	);
 }
 export default App;

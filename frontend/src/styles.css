@@ -1574,3 +1574,189 @@ textarea {
   .passport-view .form-grid .wide { grid-column: auto; }
   .passport-view .passport-record { align-items: flex-start; flex-wrap: wrap; }
 }
+
+
+/* Athlete Profile — dedicated styles avoid inheriting compact dashboard form rules. */
+.athlete-profile-page {
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding-bottom: 36px;
+}
+
+.athlete-profile-page .profile-panel,
+.athlete-profile-page .athlete-profile-panel {
+  width: 100%;
+  max-width: 900px;
+  padding: clamp(18px, 2.5vw, 28px);
+  margin: 0 0 18px;
+  border: 1px solid var(--line, #e5e2da);
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 8px 28px rgba(24,24,20,.035);
+}
+
+.athlete-profile-page .panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 22px;
+}
+
+.athlete-profile-page .panel-head h3 {
+  margin: 7px 0 0;
+  font: 600 23px var(--serif, Georgia, serif);
+  color: var(--ink, #111214);
+}
+
+.athlete-profile-page .athlete-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 20px;
+  align-items: start;
+  width: 100%;
+}
+
+.athlete-profile-page .athlete-profile-field {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  color: #777970;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .12em;
+  line-height: 1.45;
+}
+
+.athlete-profile-page .athlete-profile-field.full {
+  grid-column: 1 / -1;
+}
+
+.athlete-profile-page .athlete-profile-field input,
+.athlete-profile-page .athlete-profile-field select,
+.athlete-profile-page .athlete-profile-field textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid #dedbd2;
+  border-radius: 5px;
+  background: #fff;
+  color: #30312b;
+  font: 400 14px/1.45 Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+  letter-spacing: normal;
+}
+
+.athlete-profile-page .athlete-profile-field textarea {
+  min-height: 126px;
+  resize: vertical;
+}
+
+.athlete-profile-page .athlete-profile-field input:focus,
+.athlete-profile-page .athlete-profile-field select:focus,
+.athlete-profile-page .athlete-profile-field textarea:focus {
+  outline: 0;
+  border-color: var(--gold, #b99a55);
+  box-shadow: 0 0 0 3px rgba(185,154,85,.13);
+}
+
+.athlete-profile-page .athlete-profile-field input:disabled {
+  background: #f3f1ec;
+  color: #85857d;
+}
+
+.athlete-profile-page .athlete-profile-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid #eeeae1;
+}
+
+.athlete-profile-page .athlete-profile-actions .gold-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 11px 18px;
+  border: 1px solid #171816;
+  border-radius: 5px;
+  background: #171816;
+  color: #e4c77d;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .09em;
+}
+
+.athlete-profile-page .athlete-profile-actions .gold-button:hover {
+  background: #2a2923;
+}
+
+.athlete-profile-page .athlete-profile-feedback {
+  margin-top: 14px;
+  padding: 11px 13px;
+  border-radius: 5px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.athlete-profile-page .athlete-profile-feedback.error {
+  border: 1px solid #e5b7b7;
+  background: #fff4f3;
+  color: #8d2929;
+}
+
+.athlete-profile-page .athlete-profile-feedback.success {
+  border: 1px solid #c7ddc7;
+  background: #f4faf3;
+  color: #315d35;
+}
+
+.athlete-profile-page .privacy-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 1180px;
+  padding: 15px 18px;
+  border: 1px solid #e5e2da;
+  border-radius: 6px;
+  background: #f1efe8;
+}
+
+.athlete-profile-page .privacy-note svg {
+  flex: 0 0 auto;
+  color: #a58b4d;
+}
+
+.athlete-profile-page .privacy-note b,
+.athlete-profile-page .privacy-note span {
+  display: block;
+}
+
+.athlete-profile-page .privacy-note span {
+  margin-top: 4px;
+  color: #777970;
+  line-height: 1.5;
+}
+
+@media (max-width: 680px) {
+  .athlete-profile-page .athlete-profile-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .athlete-profile-page .athlete-profile-field.full {
+    grid-column: auto;
+  }
+
+  .athlete-profile-page .athlete-profile-panel {
+    max-width: none;
+  }
+}
