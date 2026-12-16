@@ -115,7 +115,7 @@ const nav = [
 	["onboarding", "Onboarding", Bell],
 	["statistics", "The Ascension", BarChart3],
 	["profile", "Athlete Profile", UserRound],
-	["passport", "Career Passport", ShieldCheck],
+	["passport", "Your Career", ShieldCheck],
 ] as const;
 const dateToday = () => new Date().toISOString().slice(0, 10);
 class ApiError extends Error {
