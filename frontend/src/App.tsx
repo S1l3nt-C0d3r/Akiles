@@ -205,8 +205,6 @@ function App() {
 				location: "",
 				bio: "",
 				...(me.user.profile || {}),
-				name: me.user.name || "",
-				email: me.user.email || "",
 			});
 			const results = await Promise.allSettled([
 				request("/workouts", {}, t),
