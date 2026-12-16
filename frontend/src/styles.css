@@ -1464,5 +1464,113 @@ textarea {
     gap:7px
   }
 }
-/* Career Passport */
-.passport-view{display:grid;gap:22px}.passport-view .profile-panel{padding:24px}.passport-view .form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.passport-view .form-grid label{display:grid;gap:7px;color:var(--muted,#aaa);font-size:11px;letter-spacing:.08em}.passport-view .form-grid input:not([type=checkbox]),.passport-view .form-grid textarea,.passport-view .form-grid select{width:100%;padding:12px;border:1px solid var(--line,#383838);border-radius:8px;background:var(--surface,#151515);color:inherit;font:inherit;letter-spacing:normal}.passport-view .wide{grid-column:1/-1}.passport-pathways{display:flex;flex-wrap:wrap;gap:12px 20px;margin:12px 0}.passport-pathways label{display:flex!important;align-items:center;gap:8px!important;letter-spacing:normal!important}.passport-record-list{display:grid;gap:10px;margin-top:18px}.passport-record{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px;border:1px solid var(--line,#383838);border-radius:9px}.passport-record>div{display:grid;gap:5px;min-width:0}.passport-record span,.passport-record small{color:var(--muted,#aaa);font-size:12px}.record-status{text-transform:capitalize;white-space:nowrap}.share-token{display:block;overflow-wrap:anywhere;padding:12px;margin:10px 0;background:#111;border-radius:8px}.passport-view .modal-actions{margin-top:18px}@media(max-width:700px){.passport-view .form-grid{grid-template-columns:1fr}.passport-record{align-items:flex-start;flex-wrap:wrap}}
+/* ==========================================================
+   CAREER PASSPORT — aligned with the Akiles neutral/gold UI
+   Palette: warm paper, charcoal, muted gold, soft grey borders
+   ========================================================== */
+.passport-view {
+  --passport-ink: #171815;
+  --passport-gold: #b99a55;
+  --passport-gold-soft: #f5f0e3;
+  --passport-muted: #777970;
+  --passport-line: #e5e2da;
+  --passport-paper: #fff;
+  color: #22231f;
+}
+.passport-view .privacy-note,
+.passport-view .integration-banner,
+.passport-view .error-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  padding: 15px 17px;
+  margin: 0 0 17px;
+  border: 1px solid var(--passport-line);
+  border-left: 3px solid var(--passport-gold);
+  border-radius: 6px;
+  background: #faf9f6;
+  color: #373831;
+}
+.passport-view .privacy-note > svg { flex: 0 0 auto; color: #a58b4d; margin-top: 2px; }
+.passport-view .privacy-note b,
+.passport-view .integration-banner b { display: block; color: var(--passport-ink); font-size: 10px; letter-spacing: .12em; margin-bottom: 5px; }
+.passport-view .privacy-note span { display: block; color: var(--passport-muted); font-size: 12px; line-height: 1.65; }
+.passport-view .error-banner { border-left-color: #a75d52; background: #fbf7f5; color: #81483f; }
+.passport-view .error-banner button { margin-left: auto; border: 0; background: transparent; color: inherit; font-size: 20px; }
+.passport-view .panel.profile-panel { background: var(--passport-paper); border: 1px solid var(--passport-line); border-radius: 6px; box-shadow: none; padding: 22px; margin-bottom: 17px; }
+.passport-view .panel-head { padding-bottom: 14px; border-bottom: 1px solid #eeece6; margin-bottom: 18px; }
+.passport-view .panel-head .eyebrow,
+.passport-view .eyebrow { color: #9b8248; }
+.passport-view .panel-head h3 { color: #25261f; font: 600 21px/1.2 var(--serif); }
+.passport-view .panel-head > svg { color: #a58b4d; }
+.passport-view p,
+.passport-view .muted { color: var(--passport-muted); line-height: 1.65; }
+.passport-view .roadmap-goals { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; margin-top: 16px; }
+.passport-view .roadmap-goal-card { min-width: 0; min-height: 170px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 18px; text-align: left; background: #fff; color: #292a25; border: 1px solid var(--passport-line); border-radius: 6px; transition: border-color .16s, background .16s; }
+.passport-view .roadmap-goal-card:hover { border-color: var(--passport-gold); background: #fcfbf8; }
+.passport-view .roadmap-goal-card b { color: var(--passport-ink); font: 600 17px/1.3 var(--serif); }
+.passport-view .roadmap-goal-card span { color: var(--passport-muted); font-size: 12px; line-height: 1.6; }
+.passport-view .roadmap-goal-card small { margin-top: auto; color: #987c40; font-size: 9px; font-weight: 700; letter-spacing: .12em; }
+.passport-view .roadmap-selected-goal { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding: 17px 18px; background: #f8f7f3; border: 1px solid var(--passport-line); border-radius: 6px; margin-bottom: 17px; }
+.passport-view .roadmap-selected-goal h2 { margin: 6px 0 5px; color: var(--passport-ink); font: 600 23px/1.25 var(--serif); }
+.passport-view .roadmap-selected-goal p { margin: 0; font-size: 12px; max-width: 720px; }
+.passport-view .form-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 15px; }
+.passport-view .form-grid .wide { grid-column: 1 / -1; }
+.passport-view label { display: flex; flex-direction: column; gap: 7px; color: #4a4b44; font-size: 11px; font-weight: 600; }
+.passport-view input:not([type="checkbox"]),
+.passport-view select,
+.passport-view textarea { width: 100%; min-height: 40px; padding: 10px 12px; color: #292a25; background: #fff; border: 1px solid #dedbd2; border-radius: 5px; outline: none; font: 12px Inter,-apple-system,BlinkMacSystemFont,sans-serif; }
+.passport-view textarea { resize: vertical; }
+.passport-view input:focus,
+.passport-view select:focus,
+.passport-view textarea:focus { border-color: var(--passport-gold); box-shadow: 0 0 0 2px rgba(185,154,85,.12); }
+.passport-view input[type="checkbox"] { accent-color: #b99a55; }
+.passport-view .roadmap-start-form { margin-bottom: 14px; }
+.passport-view .roadmap-start-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; padding: 14px 16px; margin: 12px 0 20px; border: 1px solid #e8e1d1; border-radius: 5px; background: #faf8f2; }
+.passport-view .roadmap-start-summary b { color: #28271f; font-size: 12px; }
+.passport-view .roadmap-start-summary span { flex: 1 1 280px; color: var(--passport-muted); font-size: 11px; line-height: 1.5; }
+.passport-view .roadmap-progress-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 0 12px; border-top: 1px solid #eeece6; }
+.passport-view .roadmap-progress-head h3 { margin: 5px 0 0; color: #25261f; font: 600 18px var(--serif); }
+.passport-view .pill { padding: 6px 9px; border: 1px solid #e4dcc9; border-radius: 4px; color: #8b7139; background: #faf8f2; font-size: 9px; font-weight: 700; letter-spacing: .08em; white-space: nowrap; }
+.passport-view .roadmap-track { position: relative; display: flex; flex-direction: column; gap: 0; }
+.passport-view .roadmap-checkpoint { position: relative; display: grid; grid-template-columns: 34px minmax(0,1fr); gap: 12px; padding: 16px 0; border-bottom: 1px solid #eeece6; }
+.passport-view .roadmap-checkpoint:last-child { border-bottom: 0; }
+.passport-view .roadmap-node { position: relative; z-index: 1; width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid #dcd8ce; border-radius: 50%; background: #fff; color: #99968c; }
+.passport-view .roadmap-checkpoint.verified .roadmap-node { color: #fff; background: #8d7847; border-color: #8d7847; }
+.passport-view .roadmap-checkpoint.in_progress .roadmap-node,
+.passport-view .roadmap-checkpoint.submitted .roadmap-node { color: #987c40; background: #f7f2e6; border-color: #d8c69e; }
+.passport-view .roadmap-checkpoint-content { min-width: 0; }
+.passport-view .roadmap-checkpoint-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.passport-view .roadmap-checkpoint-top .eyebrow { font-size: 9px; }
+.passport-view .roadmap-checkpoint h4 { margin: 7px 0 4px; color: #25261f; font: 600 17px/1.3 var(--serif); }
+.passport-view .roadmap-checkpoint p { margin: 0 0 12px; font-size: 12px; }
+.passport-view .roadmap-detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 12px 14px; background: #faf9f6; border: 1px solid #eeece6; border-radius: 5px; }
+.passport-view .roadmap-detail-grid b { color: #55564e; font-size: 10px; letter-spacing: .04em; }
+.passport-view .roadmap-detail-grid ul { margin: 7px 0 0; padding-left: 16px; color: var(--passport-muted); font-size: 11px; line-height: 1.7; }
+.passport-view .record-status { display: inline-flex; align-items: center; width: fit-content; padding: 5px 8px; border: 1px solid #e5e2da; border-radius: 4px; color: #777970; background: #f7f6f2; font-size: 9px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+.passport-view .record-status.verified { color: #6e704f; background: #f2f3eb; border-color: #dfe2d2; }
+.passport-view .record-status.submitted { color: #8a713c; background: #faf6eb; border-color: #e8ddc4; }
+.passport-view .record-status.in_progress { color: #8a713c; background: #f8f4e9; border-color: #e8ddc4; }
+.passport-view .roadmap-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.passport-view .verified { display: inline-flex; align-items: center; gap: 6px; color: #77794f; font-size: 10px; font-weight: 700; letter-spacing: .08em; }
+.passport-view .roadmap-note { margin: 12px 0 0; font-size: 10px; }
+.passport-view .passport-pathways { display: flex; flex-wrap: wrap; gap: 9px 16px; margin-top: 8px; }
+.passport-view .passport-pathways label { display: inline-flex; flex-direction: row; align-items: center; gap: 7px; padding: 8px 10px; border: 1px solid var(--passport-line); border-radius: 4px; background: #faf9f6; font-size: 11px; font-weight: 500; }
+.passport-view .passport-record-list { display: flex; flex-direction: column; margin-top: 16px; }
+.passport-view .passport-record { display: flex; align-items: center; gap: 14px; padding: 13px 0; border-bottom: 1px solid #eeece6; }
+.passport-view .passport-record:last-child { border-bottom: 0; }
+.passport-view .passport-record > div { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
+.passport-view .passport-record b { color: #292a25; font-size: 12px; }
+.passport-view .passport-record span,
+.passport-view .passport-record small { color: var(--passport-muted); font-size: 10px; line-height: 1.5; }
+.passport-view .modal-actions { display: flex; justify-content: flex-end; margin-top: 17px; }
+.passport-view .share-token { display: block; max-width: 100%; overflow-wrap: anywhere; padding: 10px; margin: 8px 0; border: 1px solid var(--passport-line); border-radius: 4px; background: #fff; color: #373831; font-size: 11px; }
+.passport-view .loading-line { height: 2px; margin: -8px 0 15px; background: linear-gradient(90deg,#b99a55 0 35%,#eeeae0 35% 100%); }
+@media (max-width: 760px) {
+  .passport-view .roadmap-goals { grid-template-columns: 1fr; }
+  .passport-view .roadmap-selected-goal { flex-direction: column; }
+  .passport-view .roadmap-detail-grid { grid-template-columns: 1fr; }
+  .passport-view .form-grid { grid-template-columns: 1fr; }
+  .passport-view .form-grid .wide { grid-column: auto; }
+  .passport-view .passport-record { align-items: flex-start; flex-wrap: wrap; }
+}
