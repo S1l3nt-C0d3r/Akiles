@@ -135,6 +135,7 @@ async function request(
   try {
     res = await fetch(`${API}${path}`, {
       ...options,
+      cache: "no-store",
       headers: {
 			"Content-Type": "application/json",
 			...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -270,7 +271,7 @@ function App() {
 		if (!token) return;
 		const timer = window.setInterval(() => {
 			void load(token);
-		}, 30000);
+		}, 15000);
 		return () => window.clearInterval(timer);
 	}, [token]);
 	const saveToken = (t: string) => {
@@ -1520,7 +1521,7 @@ function Coaches({ coaches, query, setQuery, relationship }: any) {
 			<PageHead
 				eyebrow="THE MENTORS / KYRON COACH DIRECTORY"
 				title="Find your corner."
-				desc="Explore verified Kyron coaches. Contact your chosen coach directly to discuss training and payment; onboarding begins when your coach invites you through Kyron."
+				desc="Explore coach profiles published directly from Kyron. Professional credentials are marked verified only after review; onboarding begins when your coach invites you."
 			/>
 			<div className="integration-banner">
 				<ShieldCheck size={18} />

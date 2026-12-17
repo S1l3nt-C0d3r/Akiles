@@ -15,7 +15,13 @@ const app = express();
 const PORT = Number(process.env.PORT || 4100);
 const isProduction = process.env.NODE_ENV === "production";
 const SECRET = process.env.JWT_SECRET || (isProduction ? "" : "local-development-only-secret-change-before-deploy");
+if (isProduction && SECRET.length < 32) {
+  throw new Error("JWT_SECRET must be configured with at least 32 characters in production.");
+}
 const configuredDataDir = process.env.DATA_DIR || "";
+if (isProduction && (!configuredDataDir || !path.isAbsolute(configuredDataDir))) {
+  throw new Error("DATA_DIR must point to an absolute path on the Akiles persistent Render disk.");
+}
 const DB_DIR = path.resolve(configuredDataDir || "./data");
 fs.mkdirSync(DB_DIR, { recursive: true });
 const dbPath = path.join(DB_DIR, "akiles.sqlite");
@@ -432,7 +438,7 @@ function passportSnapshot(userId: string) {
  const r = db.prepare("SELECT goal_key AS goal,start_checkpoint AS startCheckpoint,progress_json AS progressJson,updated_at AS updatedAt FROM athlete_passport_roadmaps WHERE user_id=?").get(userId) as any;
  const profile={headline:p?.headline||"",careerGoal:p?.careerGoal||"",pathways:p?JSON.parse(p.pathwaysJson):[],biography:p?.biography||""};
  const roadmap=r?{goal:r.goal,startCheckpoint:r.startCheckpoint,progress:JSON.parse(r.progressJson),updatedAt:r.updatedAt}:{goal:null,startCheckpoint:null,progress:{}};
- return { athleteName:user.name, profile, roadmap, records };
+ return { athleteName:user.name, athleteProfile:{name:user.name,email:user.email,...(user.profile||{})}, profile, roadmap, records };
 }
 async function syncPassportToKyron(userId: string) {
  if (!KYRON_URL || !INTEGRATION_KEY) return;
@@ -444,23 +450,16 @@ async function syncPassportToKyron(userId: string) {
 }
 async function syncPassportBestEffort(userId:string) { try { await syncPassportToKyron(userId); } catch(e) { console.error("Career Passport sync to Kyron failed:",e); } }
 app.get("/api/coaches", auth, async (_req, res) => {
-	try {
-		const data = await kyron("/coaches");
-		res.json({
-			coaches: data.coaches || [],
-			source: "kyron",
-			integrationConfigured: true,
-		});
-	} catch (error) {
-		res.json({
-			coaches: [],
-			source: "kyron-unavailable",
-			integrationConfigured: false,
-			integrationError:
-				error instanceof Error ? error.message : "Kyron unavailable",
-		});
-	}
+  try {
+    const data = await kyron("/coaches");
+    res.setHeader("Cache-Control", "no-store, max-age=0");
+    res.json({ coaches: data.coaches || [], source: "kyron", integrationConfigured: true, fetchedAt: new Date().toISOString() });
+  } catch (error) {
+    res.status(502).json({ coaches: [], source: "kyron-unavailable", integrationConfigured: false,
+      integrationError: error instanceof Error ? error.message : "Kyron unavailable" });
+  }
 });
+
 app.get("/api/onboarding/invitations", auth, async (req: Authed, res) => {
 	try {
 		const email = (userSummary(req.userId!).email || "").toLowerCase();
@@ -505,6 +504,15 @@ app.post(
 		}
 	},
 );
+app.delete("/api/relationship", auth, async (req: Authed, res) => {
+  try {
+    const email = userSummary(req.userId!).email.toLowerCase();
+    const result = await kyron(`/relationship?email=${encodeURIComponent(email)}`, { method: "DELETE" });
+    res.json(result);
+  } catch (error) {
+    res.status(502).json({ error: error instanceof Error ? error.message : "Could not unassign coach." });
+  }
+});
 app.get("/api/relationship", auth, async (req: Authed, res) => {
 	try {
 		const email = (userSummary(req.userId!).email || "").toLowerCase();
