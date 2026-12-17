@@ -131,15 +131,21 @@ async function request(
 	options: RequestInit = {},
 	token?: string,
 ) {
-	const res = await fetch(`${API}${path}`, {
-		...options,
-		headers: {
+  let res: Response;
+  try {
+    res = await fetch(`${API}${path}`, {
+      ...options,
+      headers: {
 			"Content-Type": "application/json",
 			...(token ? { Authorization: `Bearer ${token}` } : {}),
 			...(options.headers || {}),
-		},
-	});
-	const data = await res.json().catch(() => ({}));
+      },
+    });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "Network request failed";
+    throw new Error(`Cannot reach Akiles API at ${API}. ${detail}. Check VITE_API_URL, Render service health and CORS_ORIGIN.`);
+  }
+  const data = await res.json().catch(() => ({}));
 	if (!res.ok)
 		throw new ApiError(
 			data.error || `Request failed (${res.status})`,
@@ -194,6 +200,7 @@ function App() {
 				throw new Error("Account not found. Please sign in again.");
 			}
 			setUser(me.user);
+      setError("");
 			// The API keeps identity in users and sporting details in profiles.
 			// Merge both records; replacing this with me.user.profile alone drops
 			// name/email because those fields are not part of the profiles table.
@@ -235,14 +242,15 @@ function App() {
 				setRelationship(rel.value.relationship || null);
 			if (f.status === "fulfilled") setFeedback(f.value.feedback || []);
 			if (n.status === "fulfilled") setCoachNotes(n.value.notes || []);
-			if (results.some((r) => r.status === "rejected")) {
-				const noteFailure = n.status === "rejected";
-				setError(
-					noteFailure
-						? `Coach notes could not load: ${(n.reason as Error)?.message || "Check the Akiles-to-Kyron integration."}`
-						: "Some Akiles features could not load. Your account is still signed in.",
-				);
-			}
+      // Optional modules (coach notes, Kyron discovery, invitation polling) must
+      // not turn a valid /auth/me response into a global "Failed to fetch" state.
+      // Keep the signed-in session and log each unavailable module for diagnosis.
+      results.forEach((result, index) => {
+        if (result.status === "rejected") {
+          const feature = ["workouts", "assigned workouts", "coach directory", "invitations", "coach relationship", "feedback", "coach notes"][index];
+          console.warn(`Akiles optional module unavailable (${feature}):`, result.reason);
+        }
+      });
 		} catch (e) {
 			const message = e instanceof Error ? e.message : "Could not load account";
 			setError(message);

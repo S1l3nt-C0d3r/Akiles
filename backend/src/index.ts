@@ -15,7 +15,14 @@ const app = express();
 const PORT = Number(process.env.PORT || 4100);
 const isProduction = process.env.NODE_ENV === "production";
 const SECRET = process.env.JWT_SECRET || (isProduction ? "" : "local-development-only-secret-change-before-deploy");
-const DB_DIR = path.resolve(process.env.DATA_DIR || "./data");
+if (isProduction && SECRET.length < 32) {
+  throw new Error("JWT_SECRET must be configured with at least 32 characters in production.");
+}
+const configuredDataDir = process.env.DATA_DIR || "";
+if (isProduction && (!configuredDataDir || !path.isAbsolute(configuredDataDir))) {
+  throw new Error("DATA_DIR must point to an absolute path on the Akiles persistent Render disk.");
+}
+const DB_DIR = path.resolve(configuredDataDir || "./data");
 fs.mkdirSync(DB_DIR, { recursive: true });
 const dbPath = path.join(DB_DIR, "akiles.sqlite");
 const db = new Database(dbPath);
@@ -100,8 +107,9 @@ function auth(req: Authed, res: Response, next: NextFunction) {
 			.get(payload.sub) as { id: string } | undefined;
 
 		if (!existingUser) {
+      console.error("Akiles token subject is absent from the configured SQLite database. Check DATA_DIR and persistent disk attachment.");
 			return res.status(401).json({
-				error: "Account not found in this database. Please register again.",
+				error: "This session belongs to an account that is not present in the active Akiles database. Please sign in again; if this repeats, contact support so the database attachment can be checked.",
 			});
 		}
 
@@ -162,7 +170,13 @@ function userSummary(id: string): UserSummary {
 }
 
 app.get("/api/health", (_req, res) =>
-	res.json({ status: "ok", service: "akiles-athlete-api", database: "sqlite" }),
+  res.json({
+    status: "ok",
+    service: "akiles-athlete-api",
+    database: "sqlite",
+    databaseReady: Boolean(db.prepare("SELECT 1").get()),
+    persistentStorageConfigured: !isProduction || Boolean(configuredDataDir),
+  }),
 );
 app.post("/api/auth/register", authRateLimit, async (req, res) => {
 	const { name, email, password } = req.body || {};
