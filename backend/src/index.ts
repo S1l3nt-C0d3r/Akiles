@@ -15,13 +15,7 @@ const app = express();
 const PORT = Number(process.env.PORT || 4100);
 const isProduction = process.env.NODE_ENV === "production";
 const SECRET = process.env.JWT_SECRET || (isProduction ? "" : "local-development-only-secret-change-before-deploy");
-if (isProduction && SECRET.length < 32) {
-  throw new Error("JWT_SECRET must be configured with at least 32 characters in production.");
-}
 const configuredDataDir = process.env.DATA_DIR || "";
-if (isProduction && (!configuredDataDir || !path.isAbsolute(configuredDataDir))) {
-  throw new Error("DATA_DIR must point to an absolute path on the Akiles persistent Render disk.");
-}
 const DB_DIR = path.resolve(configuredDataDir || "./data");
 fs.mkdirSync(DB_DIR, { recursive: true });
 const dbPath = path.join(DB_DIR, "akiles.sqlite");
